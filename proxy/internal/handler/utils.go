@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -10,6 +11,55 @@ import (
 
 	"github.com/seifghazi/claude-code-monitor/internal/model"
 )
+
+// sensitiveBodyKeys are JSON object keys (case-insensitive, '-' and '_'
+// ignored) whose values are replaced before a request body is stored.
+var sensitiveBodyKeys = map[string]bool{
+	"apikey": true, "xapikey": true, "authorization": true, "auth": true,
+	"token": true, "accesstoken": true, "refreshtoken": true, "idtoken": true,
+	"bearer": true, "password": true, "secret": true, "clientsecret": true,
+	"credentials": true, "credential": true, "privatekey": true, "sessiontoken": true,
+}
+
+var normalizeBodyKey = strings.NewReplacer("-", "", "_", "")
+
+const redactedValue = "[REDACTED]"
+
+// storedRequestBody returns the request body to persist. It is built from the
+// original JSON so fields unknown to model.AnthropicRequest are kept, with
+// credential-like fields redacted. Falls back to the parsed struct if the raw
+// bytes are not a JSON value.
+func storedRequestBody(raw []byte, parsed interface{}) interface{} {
+	var body interface{}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber() // keep numeric precision as sent
+	if err := dec.Decode(&body); err != nil {
+		return parsed
+	}
+	return redactSensitive(body)
+}
+
+func redactSensitive(v interface{}) interface{} {
+	switch t := v.(type) {
+	case map[string]interface{}:
+		for k, val := range t {
+			norm := normalizeBodyKey.Replace(strings.ToLower(k))
+			if sensitiveBodyKeys[norm] {
+				t[k] = redactedValue
+				continue
+			}
+			t[k] = redactSensitive(val)
+		}
+		return t
+	case []interface{}:
+		for i, val := range t {
+			t[i] = redactSensitive(val)
+		}
+		return t
+	default:
+		return v
+	}
+}
 
 // SanitizeHeaders removes sensitive headers before logging/storage
 func SanitizeHeaders(headers http.Header) http.Header {

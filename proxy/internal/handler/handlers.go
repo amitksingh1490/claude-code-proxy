@@ -82,7 +82,7 @@ func (h *Handler) Messages(w http.ResponseWriter, r *http.Request) {
 		Method:        r.Method,
 		Endpoint:      r.URL.Path,
 		Headers:       SanitizeHeaders(r.Header),
-		Body:          req,
+		Body:          storedRequestBody(bodyBytes, req),
 		Model:         decision.OriginalModel,
 		OriginalModel: decision.OriginalModel,
 		RoutedModel:   decision.TargetModel,
@@ -279,20 +279,37 @@ func (h *Handler) handleStreamingResponse(w http.ResponseWriter, resp *http.Resp
 	var modelName string
 	var stopReason string
 
-	scanner := bufio.NewScanner(resp.Body)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if line == "" || !strings.HasPrefix(line, "data:") {
+	flusher, _ := w.(http.Flusher)
+	// bufio.Reader has no maximum line length (unlike bufio.Scanner's 64KiB
+	// default), so large SSE chunks pass through intact.
+	reader := bufio.NewReader(resp.Body)
+	var streamErr error
+	for done := false; !done; {
+		rawLine, readErr := reader.ReadString('\n')
+		done = readErr != nil
+		if len(rawLine) > 0 {
+			// Forward every line verbatim: event:, id:, comments and the blank
+			// lines that terminate SSE events.
+			if _, err := io.WriteString(w, rawLine); err != nil {
+				streamErr = err
+				break
+			}
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
+		if readErr != nil && readErr != io.EOF {
+			streamErr = readErr
+		}
+
+		line := strings.TrimRight(rawLine, "\r\n")
+		if !strings.HasPrefix(line, "data:") {
 			continue
 		}
 
 		streamingChunks = append(streamingChunks, line)
-		fmt.Fprintf(w, "%s\n\n", line)
-		if f, ok := w.(http.Flusher); ok {
-			f.Flush()
-		}
 
-		jsonData := strings.TrimPrefix(line, "data: ")
+		jsonData := strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " ")
 
 		// Parse as generic JSON first to capture usage data
 		var genericEvent map[string]interface{}
@@ -417,8 +434,8 @@ func (h *Handler) handleStreamingResponse(w http.ResponseWriter, resp *http.Resp
 		log.Printf("❌ Error updating request with streaming response: %v", err)
 	}
 
-	if err := scanner.Err(); err != nil {
-		log.Printf("❌ Streaming error: %v", err)
+	if streamErr != nil {
+		log.Printf("❌ Streaming error: %v", streamErr)
 	} else {
 		log.Println("✅ Streaming response completed")
 	}

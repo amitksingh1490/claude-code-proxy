@@ -319,3 +319,18 @@ func max(a, b int) int {
 	}
 	return b
 }
+
+// withModel returns raw with its top-level "model" replaced, leaving every
+// other field byte-for-byte intact.
+func withModel(raw []byte, model string) ([]byte, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, err
+	}
+	encoded, err := json.Marshal(model)
+	if err != nil {
+		return nil, err
+	}
+	fields["model"] = encoded
+	return json.Marshal(fields)
+}

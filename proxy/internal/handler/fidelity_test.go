@@ -181,3 +181,22 @@ func TestStoredRequestBodySQLiteRoundTrip(t *testing.T) {
 		t.Fatalf("stored body wrong: %s", out)
 	}
 }
+
+func TestWithModelKeepsUnmodelledFields(t *testing.T) {
+	raw := []byte(`{"model":"a","output_config":{"effort":"medium"},"context_management":{"edits":[]},"max_tokens":12345678901234567890}`)
+	out, err := withModel(raw, "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]json.RawMessage
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatal(err)
+	}
+	if string(got["model"]) != `"b"` || string(got["output_config"]) != `{"effort":"medium"}` ||
+		string(got["context_management"]) != `{"edits":[]}` || string(got["max_tokens"]) != `12345678901234567890` {
+		t.Fatalf("unexpected body: %s", out)
+	}
+	if _, err := withModel([]byte("not json"), "b"); err == nil {
+		t.Fatal("expected error for invalid JSON")
+	}
+}

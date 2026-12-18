@@ -98,8 +98,10 @@ func (h *Handler) Messages(w http.ResponseWriter, r *http.Request) {
 	if decision.TargetModel != decision.OriginalModel {
 		req.Model = decision.TargetModel
 
-		// Re-marshal the request with the updated model
-		updatedBodyBytes, err := json.Marshal(req)
+		// Rewrite only the model in the original JSON so fields the proxy
+		// does not model (output_config, context_management, ...) are still
+		// forwarded and match the stored body.
+		updatedBodyBytes, err := withModel(bodyBytes, decision.TargetModel)
 		if err != nil {
 			log.Printf("❌ Error marshaling updated request: %v", err)
 			writeErrorResponse(w, "Failed to process request", http.StatusInternalServerError)
